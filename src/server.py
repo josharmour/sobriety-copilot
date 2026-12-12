@@ -81,6 +81,7 @@ from src.sms_subscriptions import (
     set_subscriber_enabled,
     upsert_subscriber,
 )
+from src import http_metrics
 from src.usage_stats import active_users, chat_identity, record_active
 
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -1040,6 +1041,25 @@ async def lifespan(app_: FastAPI):
 
 app = FastAPI(title="Sobriety Copilot", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+@app.middleware("http")
+async def _prometheus_http_metrics_middleware(request: Request, call_next):
+    if request.url.path == "/internal/metrics":
+        return await call_next(request)
+    http_metrics.inc_in_flight()
+    t0 = time.monotonic()
+    status_code = 500
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+        return response
+    finally:
+        dur = time.monotonic() - t0
+        route_obj = request.scope.get("route")
+        route_path = getattr(route_obj, "path", None) or "unmatched"
+        http_metrics.record(route_path, request.method, status_code, dur)
+        http_metrics.dec_in_flight()
 
 
 @app.exception_handler(HTTPException)
@@ -3125,6 +3145,17 @@ def stats_active_users(
     if range_s:
         days = min(366, -(-range_s // 86400) + 1)
     return active_users(get_redis_client(), days)
+
+
+@app.get("/internal/metrics", include_in_schema=False)
+def internal_metrics() -> Response:
+    """Prometheus exposition endpoint scraped by local Prometheus via nginx."""
+    try:
+        rc = get_redis_client()
+    except Exception:
+        rc = None
+    body = http_metrics.render_prometheus(rc)
+    return Response(content=body, media_type="text/plain; version=0.0.4; charset=utf-8")
 
 
 @app.get("/api/suggest")
