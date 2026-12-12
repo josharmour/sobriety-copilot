@@ -7,7 +7,7 @@ the share answered correctly, plus how many of the answers' quotes and page
 citations the server could verify.
 
     python -m tests.eval_research                       # http://localhost:5000
-    python -m tests.eval_research --base-url http://10.0.0.100:5077
+    python -m tests.eval_research --base-url http://10.0.0.10:5077
     python -m tests.eval_research --only count          # one family
 
 Writes tests/eval_research_results.json (gitignored).

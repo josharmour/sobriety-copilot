@@ -323,7 +323,7 @@ def route_b_full():
         log(
             "WARNING: <20 GB RAM available. Full model export may OOM "
             "or be extremely slow on CPU. Recommend running on the Plex "
-            "machine (10.0.0.100) with GPU."
+            "machine (10.0.0.10) with GPU."
         )
 
     # Attempt export with minimal settings
@@ -380,7 +380,7 @@ def main():
     if psutil.virtual_memory().available > 20e9:
         b_ok = route_b_full()
     else:
-        log("\nRoute B skipped: <20 GB RAM available (need GPU box at 10.0.0.100)")
+        log("\nRoute B skipped: <20 GB RAM available (need GPU box at 10.0.0.10)")
 
     # ── Summary ──────────────────────────────────────────────────────────
     log("\n" + "=" * 60)

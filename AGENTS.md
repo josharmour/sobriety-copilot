@@ -3,9 +3,9 @@
 ## Core Truths
 - Production stack: Docker Compose (FastAPI, Celery, Redis, ChromaDB, Nginx).
 - RAG-powered chat over A.A./recovery literature.
-- Deployed at 10.0.0.2 (Port 5000 app, Port 8090 public).
+- Deployed on Blackwell (10.0.0.10). The app listens on port 5000 behind the web service on port 8090.
 - Uses Ollama by default for local LLM inference.
-- Deployment scripts exist locally: `deploy.sh` syncs code changes to the Synology NAS (10.0.0.2) via a tar stream over SSH and rebuilds docker containers. `watch_and_deploy.sh` can run locally to automatically trigger deployment on changes.
+- Deployment scripts exist locally: `deploy.sh` syncs code changes to Blackwell (10.0.0.10) via a tar stream over SSH and rebuilds docker containers. `watch_and_deploy.sh` can run locally to automatically trigger deployment on changes.
 
 ## Project Purpose
 Recovery-based AI assistant with RAG over 12-step literature.

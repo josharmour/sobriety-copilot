@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:sobriety_copilot_mobile/providers.dart';
@@ -9,6 +10,109 @@ import 'package:sobriety_copilot_mobile/theme/tokens.dart';
 import 'package:sobriety_copilot_mobile/widgets.dart';
 
 const String _kSmsPrefsKey = 'sc_sms_subscription_v1';
+const String kSmsNudgeDismissedKey = 'sc_sms_nudge_dismissed_v1';
+
+/// Returns true if the local device already saved an enabled Daily Reading SMS
+/// subscription.
+bool isLocalSmsSubscriptionEnabled(SharedPreferences prefs) {
+  final raw = prefs.getString(_kSmsPrefsKey);
+  if (raw == null || raw.isEmpty) return false;
+  try {
+    final map = jsonDecode(raw) as Map<String, dynamic>;
+    return map['enabled'] == true;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// Compact post-answer prompt inviting visitors to subscribe to free morning
+/// Daily Reflection texts (which also support replying to chat or find a meeting).
+class SmsOptInNudgeCard extends StatelessWidget {
+  final VoidCallback onSetup;
+  final VoidCallback onDismiss;
+
+  const SmsOptInNudgeCard({
+    super.key,
+    required this.onSetup,
+    required this.onDismiss,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    return Card(
+      key: const ValueKey('sms-optin-nudge-card'),
+      margin: EdgeInsets.zero,
+      elevation: 0,
+      color: cs.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppSpacing.radius),
+        side: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.6)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(AppSpacing.md),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(AppSpacing.sm),
+              decoration: BoxDecoration(
+                color: cs.primaryContainer,
+                borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+              ),
+              child: Icon(
+                Icons.sms_outlined,
+                size: 20,
+                color: cs.onPrimaryContainer,
+              ),
+            ),
+            const SizedBox(width: AppSpacing.md),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    "Get today's Daily Reflection by text",
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.xs),
+                  Text(
+                    'Free morning reading by SMS — reply anytime to chat or find a meeting. No account needed.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: cs.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  FilledButton.tonal(
+                    onPressed: onSetup,
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.md,
+                        vertical: AppSpacing.xs,
+                      ),
+                      minimumSize: const Size(0, 36),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    child: const Text('Set up daily text'),
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              icon: const Icon(Icons.close, size: 18),
+              tooltip: 'Dismiss',
+              onPressed: onDismiss,
+              visualDensity: VisualDensity.compact,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 class DailyBookOption {
   final String id;

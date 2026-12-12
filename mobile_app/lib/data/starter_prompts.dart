@@ -261,6 +261,16 @@ const List<String> kEvergreenPrompts = [
   "What does 'keep coming back' actually do?",
 ];
 
+/// High-converting first-visit starter prompts shown on a brand-new user's
+/// initial landing hand (plays directly to Sobriety Copilot's strongest
+/// verified literature capabilities: date-aware Daily Reflections, exact
+/// Big Book citations, and immediate craving support).
+const List<String> kFirstVisitStarterPrompts = [
+  "What is today's Daily Reflection?",
+  "What does the Big Book say about fear and resentment?",
+  "How do I handle cravings and urges right now?",
+];
+
 /// Daily reflection quotes shown above starter prompts.
 const List<String> kReflections = [
   "One day at a time.",
@@ -297,6 +307,7 @@ String _normalizePromptKey(String text) {
 
 List<String> _flattenPrompts() {
   final all = <String>[
+    ...kFirstVisitStarterPrompts,
     ...kStarterPrompts['morning']!,
     ...kStarterPrompts['day']!,
     ...kStarterPrompts['evening']!,
@@ -619,6 +630,18 @@ List<String> pickStarterPrompts(
     picked.add(prompt);
     pickedNorm.add(_normalizePromptKey(prompt));
     if (topicId != null) usedTopics.add(topicId);
+  }
+
+  // 0. Brand-new first-visit hand: surface high-converting prompts first.
+  final isFirstVisitHand =
+      recent.isEmpty &&
+      (excludePrompts == null || excludePrompts.isEmpty) &&
+      (topicScores == null || topicScores.isEmpty);
+  if (isFirstVisitHand) {
+    for (final p in kFirstVisitStarterPrompts) {
+      if (picked.length >= count) break;
+      if (canUse(p)) accept(p);
+    }
   }
 
   // 1. If we have true-interest topic scores, draw up to ceil(count * 0.6)

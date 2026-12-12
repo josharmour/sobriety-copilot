@@ -7,6 +7,7 @@ from typing import Any
 from openai import OpenAI
 
 from src.prompts.templates import SYSTEM_MESSAGE
+from src.inference.stream_guard import guarded_stream
 
 
 class InferenceEngine:
@@ -59,25 +60,17 @@ class InferenceEngine:
         if self.backend == "ollama":
             return {"keep_alive": self.keep_alive, "options": {"num_ctx": self.num_ctx}}
         if self.backend == "vllm":
-            # The dsv4 alias now serves GLM-5.3-Flash (serve-glm53-blackwell.sh).
-            # GLM ALWAYS deliberates: with thinking=false the reasoning is not
-            # separated into the reasoning field and leaks inline into the
-            # visible content — observed live 2026-08-29 as raw reasoning in
-            # the chat bubble and meta-deliberation ("I just need to output 3
-            # follow-up questions...") inside the Keep Exploring card. Sending
-            # thinking=true + reasoning_effort=low on EVERY call lets the glm45
-            # reasoning parser strip the deliberation from content (stream_typed
-            # still receives it as "thinking" items for the thinking panel), and
-            # low effort keeps latency sane. Helper calls (HyDE, follow-ups)
-            # previously got the old enable_thinking=False toggle; under GLM that
-            # toggle is exactly what caused the leak, so it is deliberately
-            # retired here. CAVEAT: if a real DeepSeek-dialect dsv4 container
-            # returns to :8002, revisit — dsv4 slowed badly with thinking=true
-            # (2026-07-29 bug); re-gate on the served engine then.
+            # Native Nemotron 3.5 Super VL kwargs (also compatible with Gemma 4).
+            # Helper calls (HyDE, follow-ups) explicitly pass enable_thinking=False
+            # for crisp low-latency responses; main chat uses medium_effort so
+            # reasoning stays concise and separated in reasoning_content.
+            use_thinking = self._thinking_default() if enable_thinking is None else bool(enable_thinking)
+            if not use_thinking:
+                return {"chat_template_kwargs": {"enable_thinking": False}}
             return {
                 "chat_template_kwargs": {
-                    "thinking": True,
-                    "reasoning_effort": "low",
+                    "enable_thinking": True,
+                    "medium_effort": True,
                 }
             }
         # Other OpenAI-compatible servers: send nothing extra.
@@ -103,15 +96,8 @@ class InferenceEngine:
         content = message.content or ""
         if "</think>" in content:
             content = content.split("</think>")[-1].strip()
-        # Some thinking-model variants emit their answer into a separate
-        # `reasoning` field once the visible reply is short or the budget is
-        # exhausted. Fall back to that so non-streaming generations actually
-        # return text.
-        if not content:
-            reasoning = getattr(message, "reasoning", "") or getattr(message, "reasoning_content", "") or ""
-            if "</think>" in reasoning:
-                reasoning = reasoning.split("</think>")[-1].strip()
-            return reasoning
+        # Reasoning is not an answer. Never expose it as a fallback when the
+        # model exhausts its budget or fails before producing visible content.
         return content
 
     def stream(
@@ -154,7 +140,7 @@ class InferenceEngine:
             extra_body=extra if extra else None,
         )
         in_unparsed_think = False
-        for chunk in response:
+        for chunk in guarded_stream(response):
             if not chunk.choices:
                 continue
             delta = chunk.choices[0].delta

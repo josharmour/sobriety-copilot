@@ -440,8 +440,8 @@ def format_daily_reading_sms(
     body = header + "\n\n" + "\n\n".join(cleaned_blocks)
     if include_reply_prompt:
         body += (
-            "\n\nReply to this message to talk through how today's reading applies "
-            "to your day (or text PAUSE to pause daily texts, STOP to cancel)."
+            "\n\nReply with a question about today's reading, or text 'meeting' to "
+            "find one near you (PAUSE to pause, STOP to cancel)."
         )
 
     if len(body) > 1520:

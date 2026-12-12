@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Iterator
 
 from src.research.library import Block, BookText, Library
+from src.inference.stream_guard import guarded_stream
 
 MAX_TOOL_ROUNDS = 14
 READ_WORDS_PER_CALL = 9000
@@ -368,7 +369,7 @@ class ResearchSession:
         calls: dict[int, dict[str, str]] = {}
         in_think = False
         streaming = False
-        for chunk in stream:
+        for chunk in guarded_stream(stream):
             if not chunk.choices:
                 continue
             delta = chunk.choices[0].delta

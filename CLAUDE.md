@@ -30,10 +30,9 @@ docker compose down
 # so merging Flutter source without rebuilding deploys the OLD UI.
 
 # Deploy local changes to production and rebuild app+nginx there. Production is
-# joshu@10.0.0.100 at /home/joshu/docker-stack/sobriety-copilot (the cloudflared
+# joshu@10.0.0.10 at /home/joshu/docker-stack/sobriety-copilot (the cloudflared
 # tunnel origin for sobrietycopilot.com; runs the full stack incl. ollama:rocm).
-# NOTE (2026-08-03): 10.0.0.100 ("plex") IS blackwell (10.0.0.10) — one machine,
-# hostname blackwell, both IPs on one NIC. Agents already on blackwell can work
+# Production runs on Blackwell (10.0.0.10). Agents already on Blackwell can work
 # on production directly without ssh.
 ./deploy.sh
 
@@ -41,7 +40,7 @@ docker compose down
 ./watch_and_deploy.sh
 
 # Public beta of the WORKING TREE at https://beta.sobrietycopilot.com, beside
-# production (containers beta-app/beta-nginx on 10.0.0.100:5077; Cloudflare
+# production (containers beta-app/beta-nginx on 10.0.0.10:5077; Cloudflare
 # tunnel route on the NAS's cloudflared, managed in the Cloudflare dashboard).
 # The main site's footer has "Try the beta" (cookie sc_beta on
 # .sobrietycopilot.com remembers it; the beta's footer links back).
@@ -67,7 +66,7 @@ production.)
 **What `deploy.sh` does and does *not* do.** It tars `src static nginx
 docker-compose.yml Dockerfile requirements.txt documents/.manifests` (never
 `.env`) to the remote (`NAS_HOST`, default the `litellm` ssh alias for
-`joshu@10.0.0.100`), copies it into place, `chmod -R a+rX`'s it, then runs
+`joshu@10.0.0.10`), copies it into place, `chmod -R a+rX`'s it, then runs
 `docker compose build app worker nginx` and force-recreates `app nginx worker`
 (the worker has its own image; until 2026-10-16 it was never rebuilt and ran
 August code). It

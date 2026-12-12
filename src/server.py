@@ -850,7 +850,7 @@ def _generate_followups(query: str, answer: str) -> list[str]:
         extra_body=engine._extra_body(enable_thinking=True),
     )
     message = response.choices[0].message
-    raw = message.content or getattr(message, "reasoning", "") or getattr(message, "reasoning_content", "") or ""
+    raw = message.content or ""
     if "</think>" in raw:
         raw = raw.split("</think>")[-1].strip()
     out: list[str] = []

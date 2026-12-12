@@ -35,6 +35,7 @@ import 'package:sobriety_copilot_mobile/features/asr/asr_manager.dart';
 import 'package:sobriety_copilot_mobile/features/asr/asr_service.dart';
 import 'package:sobriety_copilot_mobile/features/meditation/meditation_sheet.dart';
 import 'package:sobriety_copilot_mobile/features/daily/today_sheet.dart';
+import 'package:sobriety_copilot_mobile/features/daily/sms_subscription_sheet.dart';
 import 'package:sobriety_copilot_mobile/features/milestones/milestone_card.dart';
 import 'package:sobriety_copilot_mobile/features/graph/rag_graph_view.dart';
 import 'package:sobriety_copilot_mobile/features/graph2/concept_graph_screen.dart';
@@ -895,15 +896,53 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
+  bool _shouldShowSmsNudge(ChatState chat, AppConfig config) {
+    if (chat.isSending) return false;
+    final hasAssistantReply = chat.messages.any(
+      (m) => m.isAssistant && !m.isError && m.text.trim().isNotEmpty,
+    );
+    if (!hasAssistantReply) return false;
+    if (config.privateMode || ref.watch(privateModeActiveProvider)) {
+      return false;
+    }
+    final prefs = ref.read(sharedPreferencesProvider);
+    if (isLocalSmsSubscriptionEnabled(prefs)) return false;
+    if (prefs.getBool(kSmsNudgeDismissedKey) ?? false) return false;
+    return true;
+  }
+
+  Future<void> _openSmsOptInFromNudge() async {
+    await showAppSheet(context, const SmsSubscriptionSheet());
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _dismissSmsNudge() async {
+    await ref.read(sharedPreferencesProvider).setBool(kSmsNudgeDismissedKey, true);
+    if (mounted) setState(() {});
+  }
+
   Widget _buildMessageList(ChatState chat, AppConfig config) {
+    final showSmsNudge = _shouldShowSmsNudge(chat, config);
     return ListView.builder(
       controller: _scroll,
       padding: const EdgeInsets.symmetric(
         horizontal: AppSpacing.lg,
         vertical: AppSpacing.md,
       ),
-      itemCount: chat.messages.length,
+      itemCount: chat.messages.length + (showSmsNudge ? 1 : 0),
       itemBuilder: (context, index) {
+        if (index == chat.messages.length) {
+          return Padding(
+            padding: const EdgeInsets.only(
+              top: AppSpacing.md,
+              bottom: AppSpacing.sm,
+            ),
+            child: SmsOptInNudgeCard(
+              onSetup: _openSmsOptInFromNudge,
+              onDismiss: _dismissSmsNudge,
+            ),
+          );
+        }
         final m = chat.messages[index];
         final isLast = index == chat.messages.length - 1;
         return _MessageBubble(

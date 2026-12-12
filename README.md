@@ -12,7 +12,7 @@ home-screen widgets.
 
 ## Production
 
-Runs as a Docker Compose stack on the **blackwell/plex machine (10.0.0.100)**,
+Runs as a Docker Compose stack on the **blackwell/plex machine (10.0.0.10)**,
 at `/home/joshu/docker-stack/sobriety-copilot/`, deployed from this repo (the
 NAS copy, mounted on every dev machine; GitHub is its origin). The stack is the cloudflared-tunnel origin for sobrietycopilot.com
 (port 8090 publicly, FastAPI directly on 5000 on the host).
@@ -34,7 +34,7 @@ nginx → FastAPI app + Celery worker + Redis + ChromaDB
 From this repo:
 
 ```bash
-./deploy.sh   # syncs code to 10.0.0.100 and rebuilds app, worker and nginx there
+./deploy.sh   # syncs code to 10.0.0.10 and rebuilds app, worker and nginx there
 ```
 
 If any Dart in `mobile_app/` changed, **rebuild the web bundle first**

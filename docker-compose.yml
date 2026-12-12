@@ -126,7 +126,7 @@ services:
     volumes:
       - /home/joshu/.ollama:/root/.ollama
     ports:
-      - "11434:11434"   # host port for Open WebUI + litellm (they use 10.0.0.100:11434)
+      - "11434:11434"   # host port for Open WebUI + litellm (they use 10.0.0.50:11434)
     healthcheck:
       test: ["CMD-SHELL", "ollama ps >/dev/null 2>&1 || exit 1"]
       interval: 30s

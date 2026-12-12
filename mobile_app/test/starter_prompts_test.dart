@@ -188,4 +188,18 @@ void main() {
     expect(hand2.length, 5);
     expect(hand2.toSet().intersection(hand1.toSet()), isEmpty);
   });
+
+  test('first-visit hand returns kFirstVisitStarterPrompts without repeating', () async {
+    final prefs = await SharedPreferences.getInstance();
+
+    final firstHand = pickStarterPrompts(prefs, count: 3, random: Random(1));
+    expect(firstHand, equals(kFirstVisitStarterPrompts));
+    for (final prompt in firstHand) {
+      expect(isKnownStarterPrompt(prompt), isTrue);
+    }
+
+    final secondHand = pickStarterPrompts(prefs, count: 3, random: Random(2));
+    expect(secondHand.length, 3);
+    expect(secondHand.toSet().intersection(firstHand.toSet()), isEmpty);
+  });
 }

@@ -107,7 +107,7 @@ For "deep-dive Step One", current retrieval returns scattered fragments. The new
 2. **`/api/steps` + `/api/steps/{n}`** endpoints in `src/server.py` (+ `_build_chat_sources` / graph reuse).
 3. **Chat assembly path** in `chat()` — step-wide query detection + per-step grounded prompt.
 4. **Frontend deep-dive surface** (mobile then web), reusing the palette/sheet patterns.
-5. **Deploy** via `deploy.sh`; verify on the live server (`ssh joshu@10.0.0.100` curl the new endpoints).
+5. **Deploy** via `deploy.sh`; verify on the live server (`ssh joshu@10.0.0.10` curl the new endpoints).
 
 ## Open questions to settle before coding
 

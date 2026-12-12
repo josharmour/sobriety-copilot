@@ -3,7 +3,7 @@
 # beside production on the same host — production is not touched.
 #
 #   containers  beta-app + beta-nginx (compose project "sobriety-copilot-beta"), host port 5077
-#   tunnel      Cloudflare route beta.sobrietycopilot.com -> http://10.0.0.100:5077
+#   tunnel      Cloudflare route beta.sobrietycopilot.com -> http://10.0.0.10:5077
 #   shares      production's chroma / redis / embed services (joins its network under
 #               distinct service names, so prod nginx's "app" upstream never resolves here),
 #               its documents (read-only) and its LLM settings (.env)
@@ -64,6 +64,10 @@ env.update({
     'SMS_SUBSCRIPTIONS_DB_PATH': '/home/app/memory/sms_subscriptions.db',
     'TWILIO_ACCOUNT_SID': '', 'TWILIO_AUTH_TOKEN': '', 'TWILIO_MESSAGING_SERVICE_SID': '',
 })
+# Beta's own overrides, e.g. its LiteLLM key (LLM_API_KEY=...), so beta traffic is not billed to prod's key.
+beta_env = os.path.expanduser('~/docker-stack/sobriety-copilot-beta.env')
+if os.path.exists(beta_env):
+    env.update(l.split('=', 1) for l in open(beta_env).read().splitlines() if '=' in l and not l.startswith('#'))
 compose = {
     'name': 'sobriety-copilot-beta',
     'services': {
@@ -99,4 +103,4 @@ if ! docker run --rm -v sobriety-copilot-beta_beta_memory:/m alpine sh -c 'ls /m
 fi
 docker compose -p sobriety-copilot-beta up -d --force-recreate
 "
-echo "==> beta starting: http://10.0.0.100:$PORT  ->  https://beta.sobrietycopilot.com"
+echo "==> beta starting: http://10.0.0.10:$PORT  ->  https://beta.sobrietycopilot.com"

@@ -269,7 +269,7 @@ No server change: `_build_retrieval_query` already folds recent history turns �
 1. Bump version in `mobile_app/pubspec.yaml`.
 2. `flutter build web --release` → `cp -R build/web/. ../static/` → sentinel-grep the new string in `static/main.dart.js`.
 3. `./deploy.sh` for the web surface; APK/IPA per the skill's release recipes (JDK21 pin for Android; `flutter build ipa --release` + Transporter for TestFlight).
-4. Post-deploy probe: `ssh joshu@10.0.0.100 "curl -s localhost:8090/main.dart.js | grep -c '<SENTINEL>'"` ≥ 1; `version.json` shows the new build number.
+4. Post-deploy probe: `ssh joshu@10.0.0.10 "curl -s localhost:8090/main.dart.js | grep -c '<SENTINEL>'"` ≥ 1; `version.json` shows the new build number.
 
 ---
 
