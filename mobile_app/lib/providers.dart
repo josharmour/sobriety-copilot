@@ -9,6 +9,7 @@ import 'package:sobriety_copilot_mobile/data/repositories/chat_repository_interf
 import 'package:sobriety_copilot_mobile/data/repositories/chat_repository.dart';
 import 'package:sobriety_copilot_mobile/data/repositories/suggest_repository.dart';
 import 'package:sobriety_copilot_mobile/data/repositories/meeting_repository.dart';
+import 'package:sobriety_copilot_mobile/data/repositories/study_repository.dart';
 import 'package:sobriety_copilot_mobile/data/repositories/server_repository.dart';
 import 'package:sobriety_copilot_mobile/data/repositories/library_repository.dart';
 import 'package:sobriety_copilot_mobile/features/chat/chat_notifier.dart';
@@ -93,6 +94,22 @@ final meetingRepositoryProvider = Provider<MeetingRepository>((ref) {
   return MeetingRepository(
     client: ref.watch(httpClientProvider),
     baseUrl: () => _baseUrl(ref),
+  );
+});
+
+/// Anonymous per-install identity for Step Study mentors & study groups.
+final studyIdentityProvider = Provider<StudyIdentity>((ref) {
+  final prefs = ref.watch(sharedPreferencesProvider);
+  final userId = ref.watch(appConfigProvider.select((c) => c.userId));
+  return StudyIdentity.loadOrCreate(prefs, memberId: userId);
+});
+
+/// 12-Step Book Study Mentors & Self-Forming Study Groups repository.
+final studyRepositoryProvider = Provider<StudyRepository>((ref) {
+  return HttpStudyRepository(
+    client: ref.watch(httpClientProvider),
+    baseUrl: () => _baseUrl(ref),
+    identity: () => ref.read(studyIdentityProvider),
   );
 });
 

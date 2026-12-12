@@ -81,6 +81,7 @@ from src.sms_subscriptions import (
     set_subscriber_enabled,
     upsert_subscriber,
 )
+from src.study_groups_api import configure_geocoder as configure_study_geocoder, router as study_router
 from src import http_metrics
 from src.usage_stats import active_users, chat_identity, record_active
 
@@ -1041,6 +1042,8 @@ async def lifespan(app_: FastAPI):
 
 app = FastAPI(title="Sobriety Copilot", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+configure_study_geocoder(lambda q: _geocode_lookup(q))
+app.include_router(study_router)
 
 
 @app.middleware("http")

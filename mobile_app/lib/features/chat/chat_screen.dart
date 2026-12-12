@@ -27,6 +27,7 @@ import 'package:sobriety_copilot_mobile/features/sheets/about_sheet.dart';
 import 'package:sobriety_copilot_mobile/features/sheets/alt_recovery_sheet.dart';
 import 'package:sobriety_copilot_mobile/features/sheets/crisis_sheet.dart';
 import 'package:sobriety_copilot_mobile/features/sheets/meetings_sheet.dart';
+import 'package:sobriety_copilot_mobile/features/study/step_study_sheet.dart';
 import 'package:sobriety_copilot_mobile/features/sheets/settings_sheet.dart';
 import 'package:sobriety_copilot_mobile/features/library/offline_reader.dart';
 import 'package:sobriety_copilot_mobile/config/capabilities.dart';
@@ -72,6 +73,7 @@ enum _MenuAction {
   saved,
   graph,
   meetings,
+  stepStudy,
   crisis,
   altRecovery,
   settings,
@@ -93,6 +95,11 @@ const List<({_MenuAction action, IconData icon, String label})> _kMenuItems = [
     action: _MenuAction.meetings,
     icon: AppIcons.meetings,
     label: 'Find a meeting',
+  ),
+  (
+    action: _MenuAction.stepStudy,
+    icon: AppIcons.stepStudy,
+    label: 'Step study groups',
   ),
   (
     action: _MenuAction.crisis,
@@ -152,6 +159,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         await _openMenu(_MenuAction.meditation);
       case HomeAction.meetings:
         await _openMenu(_MenuAction.meetings);
+      case HomeAction.stepStudy:
+        await _openMenu(_MenuAction.stepStudy);
       case HomeAction.graph:
         await _openMenu(_MenuAction.graph);
       case HomeAction.saved:
@@ -603,6 +612,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       case _MenuAction.meetings:
         // Map + results want the full screen.
         await showAppSheet(context, const MeetingsSheet(), initialSize: 0.95);
+      case _MenuAction.stepStudy:
+        await showAppSheet(
+          context,
+          StepStudySheet(
+            onAskCopilot: (prompt) {
+              setState(() => _homeDestination = 1);
+              unawaited(_send(prompt));
+            },
+          ),
+          initialSize: 0.95,
+        );
       case _MenuAction.crisis:
         await CrisisSheet.show(context);
       case _MenuAction.altRecovery:

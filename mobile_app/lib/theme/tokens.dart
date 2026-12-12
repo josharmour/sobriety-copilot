@@ -62,6 +62,7 @@ abstract class AppIcons {
   static const IconData saved = Icons.bookmark_outline;
   static const IconData graph = Icons.hub_outlined;
   static const IconData meetings = Icons.groups_outlined;
+  static const IconData stepStudy = Icons.auto_stories_outlined;
   static const IconData crisis = Icons.health_and_safety_outlined;
   static const IconData altPaths = Icons.alt_route_outlined;
   static const IconData settings = Icons.settings_outlined;

@@ -60,6 +60,7 @@ x-app-env: &app-env
   RENDER_CACHE_MAX_DOCUMENTS: "8"
   USER_MEMORY_DB_PATH: /home/app/memory/user_memory.db
   SMS_SUBSCRIPTIONS_DB_PATH: /home/app/memory/sms_subscriptions.db
+  STUDY_GROUPS_DB_PATH: /home/app/memory/study_groups.db
   TWILIO_ACCOUNT_SID: "${TWILIO_ACCOUNT_SID:-}"
   TWILIO_AUTH_TOKEN: "${TWILIO_AUTH_TOKEN:-}"
   TWILIO_PHONE_NUMBER: "${TWILIO_PHONE_NUMBER:-+17623769696}"

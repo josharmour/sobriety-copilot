@@ -12,6 +12,7 @@ enum HomeAction {
   practice,
   meditate,
   meetings,
+  stepStudy,
   graph,
   saved,
   memory,
@@ -200,6 +201,12 @@ class DayHome extends ConsumerWidget {
                     HomeAction.meetings,
                   ),
                   action(
+                    AppIcons.stepStudy,
+                    'Step study groups',
+                    'Find study partners, mentors, or form a book study group.',
+                    HomeAction.stepStudy,
+                  ),
+                  action(
                     AppIcons.evening,
                     'Evening review',
                     'Make room to reflect on the day.',
@@ -226,6 +233,12 @@ class DayHome extends ConsumerWidget {
                     'Daily practice',
                     'Readings, morning practice, and evening reflection.',
                     HomeAction.practice,
+                  ),
+                  action(
+                    AppIcons.stepStudy,
+                    'Step study groups',
+                    'Read 12-step literature together with study partners or a mentor.',
+                    HomeAction.stepStudy,
                   ),
                 ],
                 if (isYou) ...[
