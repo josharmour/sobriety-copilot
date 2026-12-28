@@ -365,11 +365,13 @@ class ChatNotifier extends Notifier<ChatState> {
       }
     }
     if (lastUserIndex < 0) return;
-    final text = state.messages[lastUserIndex].text;
+    final lastUser = state.messages[lastUserIndex];
+    final text = lastUser.text;
+    final images = List<String>.from(lastUser.imageThumbs);
     // Drop the failed user turn + everything after it, then resend cleanly.
     final kept = state.messages.sublist(0, lastUserIndex);
     state = state.copyWith(messages: kept, clearError: true);
-    await sendMessage(text);
+    await sendMessage(text, images: images);
   }
 
   // --- internals ---
