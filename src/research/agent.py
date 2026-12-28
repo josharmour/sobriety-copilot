@@ -246,13 +246,28 @@ class ResearchSession:
 
     # ── public ──────────────────────────────────────────────────────────
 
-    def run(self, question: str, history: list[dict[str, str]], system_message: str) -> Iterator[dict | None]:
+    def run(
+        self,
+        question: str,
+        history: list[dict[str, str]],
+        system_message: str,
+        images: list[str] | None = None,
+        prefetch: bool = True,
+    ) -> Iterator[dict | None]:
         t0 = self.clock()
         self.question = question
         system = system_message + "\n\n" + _RESEARCH_METHOD.format(
             max_rounds=MAX_TOOL_ROUNDS, catalog=self.library.catalog_text(self.categories))
+        user_text = question + (self._prefetch(question) if prefetch else "")
+        if images:
+            user_content: Any = [{"type": "text", "text": user_text}] + [
+                {"type": "image_url", "image_url": {"url": img}}
+                for img in images
+            ]
+        else:
+            user_content = user_text
         messages: list[dict[str, Any]] = [{"role": "system", "content": system}, *history,
-                                          {"role": "user", "content": question + self._prefetch(question)}]
+                                          {"role": "user", "content": user_content}]
         for _round in range(MAX_TOOL_ROUNDS):
             if self.clock() - t0 > TIME_LIMIT_S:
                 break

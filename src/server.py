@@ -185,7 +185,7 @@ render_document_cache_lock = Lock()
 
 
 class ChatRequest(BaseModel):
-    message: str
+    message: str = ""
     history: list[dict[str, Any]] = Field(default_factory=list)
     categories: list[str] | None = None
     tone: str | None = None
@@ -2569,12 +2569,31 @@ def chat(payload: ChatRequest, request: Request):
     return _classic_chat(payload, request)
 
 
+_DEFAULT_IMAGE_QUERY = (
+    "The person shared a photo without a caption. Read what is in the image "
+    "and respond helpfully in the context of recovery and 12-step literature."
+)
+
+
+def _extract_valid_images(payload: ChatRequest) -> list[str]:
+    return [
+        img
+        for img in (payload.images or [])[:4]
+        if isinstance(img, str) and img.startswith("data:image/")
+    ]
+
+
 def _classic_chat(payload: ChatRequest, request: Request):
     import time as _chat_time
     _chat_t0 = _chat_time.monotonic()
-    
-    if not payload.message.strip():
-        raise HTTPException(status_code=400, detail="missing 'message' field")
+
+    raw_message = (payload.message or "").strip()
+    valid_images = _extract_valid_images(payload)
+    if not raw_message:
+        if not valid_images:
+            raise HTTPException(status_code=400, detail="missing 'message' field")
+        if not LLM_SUPPORTS_IMAGES:
+            raise HTTPException(status_code=400, detail="Photo attachments are not enabled on this server.")
 
     # Per-IP sliding rate limit (max 30 chat queries per 10 minutes)
     client_ip = _client_ip(request)
@@ -2591,7 +2610,7 @@ def _classic_chat(payload: ChatRequest, request: Request):
     except Exception:
         pass
 
-    query = payload.message.strip()[:2000]
+    query = (raw_message or _DEFAULT_IMAGE_QUERY)[:2000]
     if _PROMPT_INJECTION_RE.search(query):
         def _refuse_stream():
             msg = (
@@ -2648,29 +2667,33 @@ def _classic_chat(payload: ChatRequest, request: Request):
         except Exception:
             pass
 
-    # Use conversation-aware query for retrieval so follow-ups resolve correctly.
-    retrieval_query = _build_retrieval_query(query, history)
+    if raw_message:
+        # Use conversation-aware query for retrieval so follow-ups resolve correctly.
+        retrieval_query = _build_retrieval_query(query, history)
 
-    # HyDE — fold a hypothetical literature-style passage into the embedding
-    # query. We keep the user's raw words too so factual/biographical questions
-    # ("where did Bill first drink?") don't lose their proper nouns to HyDE's
-    # thematic abstraction.
-    #
-    # We run HyDE on every turn — including follow-ups — because users often
-    # pivot to a new topic without it being a "fresh" first turn. History still
-    # benefits the BM25 keyword scorer via `retrieval_query`, which carries
-    # recent turns; the embedding query stays focused on the current question.
-    hyde_passage = _hyde_for_query(query)
-    if hyde_passage:
-        embedding_query = f"{query}\n\n{hyde_passage}"
+        # HyDE — fold a hypothetical literature-style passage into the embedding
+        # query. We keep the user's raw words too so factual/biographical questions
+        # ("where did Bill first drink?") don't lose their proper nouns to HyDE's
+        # thematic abstraction.
+        #
+        # We run HyDE on every turn — including follow-ups — because users often
+        # pivot to a new topic without it being a "fresh" first turn. History still
+        # benefits the BM25 keyword scorer via `retrieval_query`, which carries
+        # recent turns; the embedding query stays focused on the current question.
+        hyde_passage = _hyde_for_query(query)
+        if hyde_passage:
+            embedding_query = f"{query}\n\n{hyde_passage}"
+        else:
+            embedding_query = retrieval_query
+
+        results = retriever_instance.retrieve(
+            retrieval_query,
+            categories=categories,
+            embedding_query=embedding_query,
+        )
     else:
-        embedding_query = retrieval_query
-
-    results = retriever_instance.retrieve(
-        retrieval_query,
-        categories=categories,
-        embedding_query=embedding_query,
-    )
+        hyde_passage = None
+        results = []
 
     # Diagnostic — flushed to stdout (Docker captures it). Strip if/when noisy.
     try:
@@ -2694,6 +2717,8 @@ def _classic_chat(payload: ChatRequest, request: Request):
     if results:
         context = retriever_instance.format_context(results)
         prompt = USER_MESSAGE_TEMPLATE.format(context=context, question=query)
+    elif not raw_message and valid_images:
+        prompt = query
     else:
         prompt = NO_CONTEXT_TEMPLATE.format(question=query)
 
@@ -2745,11 +2770,10 @@ def _classic_chat(payload: ChatRequest, request: Request):
             # Multimodal: attach photos as OpenAI content parts when the
             # backend model supports vision (LLM_SUPPORTS_IMAGES=1).
             user_content = None
-            if LLM_SUPPORTS_IMAGES and payload.images:
+            if LLM_SUPPORTS_IMAGES and valid_images:
                 user_content = [{"type": "text", "text": prompt}] + [
                     {"type": "image_url", "image_url": {"url": img}}
-                    for img in payload.images[:4]
-                    if isinstance(img, str) and img.startswith("data:image/")
+                    for img in valid_images
                 ]
             raw_answer = ""   # verbatim committed text (incl. thought tags) fed back as continue_text
             agg_tokens = 0
@@ -2963,11 +2987,16 @@ def _wants_research(message: str) -> bool:
 
 @app.post("/api/research")
 def research(payload: ChatRequest, request: Request):
-    if not payload.message.strip():
-        raise HTTPException(status_code=400, detail="missing 'message' field")
+    raw_message = (payload.message or "").strip()
+    valid_images = _extract_valid_images(payload)
+    if not raw_message:
+        if not valid_images:
+            raise HTTPException(status_code=400, detail="missing 'message' field")
+        if not LLM_SUPPORTS_IMAGES:
+            raise HTTPException(status_code=400, detail="Photo attachments are not enabled on this server.")
     _record_chat_user(payload, request)
-    query = payload.message.strip()[:2000]
-    if not _wants_research(query) and not _PROMPT_INJECTION_RE.search(query):
+    query = (raw_message or _DEFAULT_IMAGE_QUERY)[:2000]
+    if raw_message and not _wants_research(query) and not _PROMPT_INJECTION_RE.search(query):
         return _classic_chat(payload, request)
 
     rc = None
@@ -3042,13 +3071,21 @@ def research(payload: ChatRequest, request: Request):
         categories=_normalize_categories(payload.categories), heavy_gate=heavy_gate,
     )
 
+    research_images = valid_images if LLM_SUPPORTS_IMAGES else None
+
     def generate():
         yield ": primed\n\n"
         yield f"data: {json.dumps({'research': {'type': 'phase', 'phase': 'researching'}})}\n\n"
         answer: list[str] = []
         t0 = time.monotonic()
         try:
-            for event in session.run(query, history, sys_msg):
+            for event in session.run(
+                query,
+                history,
+                sys_msg,
+                images=research_images,
+                prefetch=bool(raw_message),
+            ):
                 if event is None:
                     yield ": keepalive\n\n"
                     continue
