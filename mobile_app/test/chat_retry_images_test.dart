@@ -24,6 +24,7 @@ class _RecordingRepo implements ChatRepository {
     String? audio,
     String? audioFormat,
     String? clientContext,
+    String? mode,
   }) async* {
     calls.add((message, images == null ? null : List<String>.from(images)));
     final turn = scriptedTurns.removeAt(0);

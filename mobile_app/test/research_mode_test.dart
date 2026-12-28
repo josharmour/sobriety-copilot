@@ -32,6 +32,7 @@ class _ScriptedRepo implements ChatRepository {
     String? audio,
     String? audioFormat,
     String? clientContext,
+    String? mode,
   }) async* {
     sends++;
     lastHistory = List<ChatMessage>.from(history);

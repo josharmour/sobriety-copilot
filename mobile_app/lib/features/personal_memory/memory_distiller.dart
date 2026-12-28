@@ -223,11 +223,17 @@ class DistilledThread {
 /// threads.
 class DistillResult {
   final List<String> newFacts;
+  final List<String> supersededFacts;
   final List<DistilledThread> threads;
 
-  const DistillResult({required this.newFacts, required this.threads});
+  const DistillResult({
+    required this.newFacts,
+    this.supersededFacts = const [],
+    required this.threads,
+  });
 
-  bool get isEmpty => newFacts.isEmpty && threads.isEmpty;
+  bool get isEmpty =>
+      newFacts.isEmpty && supersededFacts.isEmpty && threads.isEmpty;
 }
 
 // ---------------------------------------------------------------------------
@@ -243,21 +249,28 @@ dignity; never use judgment phrasing about them or their recovery.
 
 Reply with STRICT JSON only — no markdown fences, no prose, no commentary —
 matching EXACTLY this schema:
-{"new_facts": ["..."], "threads": [{"id": "kebab-case-slug", "title": "...", "detail": "...", "resolved": false}]}
+{"new_facts": ["..."], "superseded_facts": ["..."], "threads": [{"id": "kebab-case-slug", "title": "...", "detail": "...", "resolved": false}]}
 
 Rules:
 - new_facts: up to $kDistillMaxFacts durable traits, preferences, or plans about the
   person that would matter later, written in the THIRD person (e.g. "Prefers
   evening meetings over morning ones"). Max $kDistillMaxFactChars chars each.
-  NEVER copy message bodies verbatim. No medical or diagnostic claims.
+  NEVER copy message bodies verbatim, NEVER save questions or prompts the
+  user asked (like "tell me about..." or "what does the Big Book say..."),
+  and make no medical or diagnostic claims.
+- superseded_facts: exact strings copied from Existing memory — facts below
+  that are now outdated or contradicted by this conversation (e.g. if the
+  user now has a sponsor, supersede "Actively seeking a first sponsor").
+  Usually empty.
 - threads: up to $kDistillMaxThreads UNFINISHED topics from this conversation worth
   resuming. "id" is a kebab-case slug; "title" max $kDistillMaxTitleChars chars;
   "detail" max $kDistillMaxDetailChars chars (where it left off / natural next
   step). "resolved" is always false.
 - If nothing is worth remembering, return empty arrays.
 
-Existing memory is listed below ONLY to prevent duplicates — never re-issue a
-fact or thread already recorded there.
+Existing memory is listed below to prevent duplicates and let you list
+superseded_facts when an older fact is clearly outdated — never re-issue
+a fact or thread already recorded there.
 ''';
 
 /// Suggest-mode variant for the "Remember this" button (FR11.2): the model
@@ -382,6 +395,17 @@ class MemoryDistiller {
 // Parser
 // ---------------------------------------------------------------------------
 
+final RegExp _questionFactPrefixRe = RegExp(
+  r"^(?:tell me|what(?:'s| is| are| does| do| did)?|how (?:do|can|should|does|to)|"
+  r'can you|could you|explain|show me|give me|where (?:is|does|in)|who (?:is|was))\b',
+  caseSensitive: false,
+);
+
+bool _isQuestionLikeFact(String text) {
+  final t = text.trim();
+  return t.endsWith('?') || _questionFactPrefixRe.hasMatch(t);
+}
+
 DistillResult _parseResult(String raw) {
   final map = _decodeJsonObject(raw);
   if (map == null) {
@@ -395,8 +419,20 @@ DistillResult _parseResult(String raw) {
       if (facts.length >= kDistillMaxFacts) break;
       if (item is! String) continue; // drop non-string garbage
       final t = item.trim();
-      if (t.isEmpty) continue;
+      if (t.isEmpty || _isQuestionLikeFact(t)) continue;
       facts.add(_cap(t, kDistillMaxFactChars));
+    }
+  }
+
+  final superseded = <String>[];
+  final rawSuperseded = map['superseded_facts'];
+  if (rawSuperseded is List) {
+    for (final item in rawSuperseded) {
+      if (superseded.length >= 5) break;
+      if (item is! String) continue;
+      final t = item.trim();
+      if (t.isEmpty) continue;
+      superseded.add(_cap(t, kDistillMaxFactChars));
     }
   }
 
@@ -422,7 +458,11 @@ DistillResult _parseResult(String raw) {
     }
   }
 
-  return DistillResult(newFacts: facts, threads: threads);
+  return DistillResult(
+    newFacts: facts,
+    supersededFacts: superseded,
+    threads: threads,
+  );
 }
 
 /// Decodes a model completion into a JSON object. Tolerates markdown fences

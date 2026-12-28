@@ -34,7 +34,12 @@ from src.render_cache import (
 from src.inference.engine import InferenceEngine
 from src.meetings.online import search_online_meetings, warmup_online_feeds
 from src.meetings.service import feed_health, run_refresh_loop as run_meeting_refresh_loop, search_meetings
-from src.prompts.templates import NO_CONTEXT_TEMPLATE, USER_MESSAGE_TEMPLATE, system_message_for_tone
+from src.prompts.templates import (
+    NO_CONTEXT_TEMPLATE,
+    USER_MESSAGE_TEMPLATE,
+    mode_instructions_for,
+    system_message_for_tone,
+)
 from src.rag.chroma_client import find_largest_collection_with_prefix
 from src.rag.embeddings import warmup as warmup_embeddings
 from src.rag.indexer import DEFAULT_COLLECTION
@@ -199,6 +204,9 @@ class ChatRequest(BaseModel):
     # image_url content parts when LLM_SUPPORTS_IMAGES=1; otherwise dropped
     # (the app was already sending these; they were silently ignored).
     images: list[str] | None = None
+    # Optional conversation mode: None/'chat' (default), 'meeting' (scannable
+    # At-a-Meeting companion), or 'chair' (chairing/leading a meeting prep).
+    mode: str | None = None
     # A/B flag for fine-tuned server model routing. Accepted values:
     #   None / absent  → default model (LLM_MODEL)
     #   "ft"           → fine-tuned model (LLM_MODEL_FT); 400 if unset
@@ -816,33 +824,46 @@ def _build_suggestions(query: str, results) -> list[dict[str, str]]:
 
 
 _FOLLOWUP_SYS = (
-    "You generate short follow-up questions for a recovery-support chat. "
-    "Given the exchange, output 3 brief, natural questions the person might ask "
-    "next to go deeper. Each on its own line, phrased in the person's own first "
-    "person voice (e.g. \"How do I...\", \"What if I...\"). No numbering, no "
-    "bullets, no preamble, under 12 words each."
+    "You generate 3 distinct, natural follow-up moves for a recovery-support chat. "
+    "Given the exchange, output 3 brief first-person options the person might tap "
+    "next — each a different angle:\n"
+    "1) Go deeper into the literature or a related passage\n"
+    "2) Connect it personally to their own recovery today\n"
+    "3) A practical next step, sponsor question, or meeting-share angle\n"
+    "One per line, under 12 words each, phrased as a question or short prompt. "
+    "No numbering, no bullets, no preamble."
+)
+
+_FOLLOWUP_SYS_MEETING = (
+    "You generate 3 quiet, scannable next-step pivots for someone currently sitting "
+    "in a 12-step recovery meeting. Given the exchange, output 3 brief first-person "
+    "options (one per line, under 11 words each, no numbering/bullets/preamble):\n"
+    "1) A cross-reference in another recovery book (e.g. Big Book or 12&12)\n"
+    "2) A fresh personal reflection spark on this topic\n"
+    "3) A brief angle to bring up with a sponsor after the meeting"
 )
 
 
-def _generate_followups(query: str, answer: str) -> list[str]:
-    """Generate up to 3 'Keep exploring' follow-up questions from the exchange.
+def _generate_followups(query: str, answer: str, mode: str | None = None) -> list[str]:
+    """Generate up to 3 'Keep exploring' follow-up prompts from the exchange.
 
     Cheap, capped LLM call. Returns [] on any shortfall so the caller can skip
     emitting the event entirely.
     """
     if not answer:
         return []
+    sys_prompt = _FOLLOWUP_SYS_MEETING if mode in ("meeting", "chair") else _FOLLOWUP_SYS
     prompt = (
         f"The person asked:\n{query}\n\n"
         f"The assistant replied:\n{answer[:1500]}\n\n"
-        "Three follow-up questions the person might ask next:"
+        "Three natural next-step prompts the person might tap:"
     )
     # For GLM-5.3, sending thinking=True with low effort keeps reasoning in the reasoning channel
     # so clean questions are emitted in content. If any </think> tag is present, strip it.
     response = engine.client.chat.completions.create(
         model=engine.model,
         messages=[
-            {"role": "system", "content": _FOLLOWUP_SYS},
+            {"role": "system", "content": sys_prompt},
             {"role": "user", "content": prompt},
         ],
         max_tokens=400,
@@ -859,7 +880,7 @@ def _generate_followups(query: str, answer: str) -> list[str]:
         cleaned = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", line).strip().strip('"').strip()
         if "</think>" in cleaned:
             cleaned = cleaned.split("</think>")[-1].strip()
-        if len(cleaned) < 5 or "?" not in cleaned:
+        if len(cleaned) < 5 or len(cleaned) > 100:
             continue
         out.append(cleaned)
         if len(out) >= 3:
@@ -1358,21 +1379,28 @@ DISTILL_INSTRUCTION = (
     "\n"
     "Reply with STRICT JSON only — no markdown fences, no prose, no commentary —\n"
     "matching EXACTLY this schema:\n"
-    '{"new_facts": ["..."], "threads": [{"id": "kebab-case-slug", "title": "...", "detail": "...", "resolved": false}]}\n'
+    '{"new_facts": ["..."], "superseded_facts": ["..."], "threads": [{"id": "kebab-case-slug", "title": "...", "detail": "...", "resolved": false}]}\n'
     "\n"
     "Rules:\n"
     "- new_facts: up to 3 durable traits, preferences, or plans about the\n"
     "  person that would matter later, written in the THIRD person (e.g. \"Prefers\n"
     "  evening meetings over morning ones\"). Max 120 chars each.\n"
-    "  NEVER copy message bodies verbatim. No medical or diagnostic claims.\n"
+    "  NEVER copy message bodies verbatim, NEVER save questions or prompts the\n"
+    "  user asked (like \"tell me about...\" or \"what does the Big Book say...\"),\n"
+    "  and make no medical or diagnostic claims.\n"
+    "- superseded_facts: exact strings copied from Existing memory — facts below\n"
+    "  that are now outdated or contradicted by this conversation (e.g. if the\n"
+    "  user now has a sponsor, supersede \"Actively seeking a first sponsor\").\n"
+    "  Usually empty.\n"
     "- threads: up to 2 UNFINISHED topics from this conversation worth\n"
     "  resuming. \"id\" is a kebab-case slug; \"title\" max 50 chars;\n"
     "  \"detail\" max 120 chars (where it left off / natural next\n"
     "  step). \"resolved\" is always false.\n"
     "- If nothing is worth remembering, return empty arrays.\n"
     "\n"
-    "Existing memory is listed below ONLY to prevent duplicates — never re-issue a\n"
-    "fact or thread already recorded there."
+    "Existing memory is listed below to prevent duplicates and let you list\n"
+    "superseded_facts when an older fact is clearly outdated — never re-issue\n"
+    "a fact or thread already recorded there."
 )
 
 # Suggest-mode variant for the "Remember this" button (FR11.2): proposes the
@@ -1459,6 +1487,19 @@ def _distill_slugify(title: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
 
 
+_QUESTION_FACT_PREFIX_RE = re.compile(
+    r"^(?:tell me|what(?:'s| is| are| does| do| did)?|how (?:do|can|should|does|to)|"
+    r"can you|could you|explain|show me|give me|where (?:is|does|in)|who (?:is|was))\b",
+    re.IGNORECASE,
+)
+
+
+def _is_question_like_fact(text: str) -> bool:
+    """Reject raw user questions/prompts accidentally emitted as personal facts."""
+    t = text.strip()
+    return t.endswith("?") or bool(_QUESTION_FACT_PREFIX_RE.match(t))
+
+
 def _parse_distill_response(raw: str) -> dict[str, Any]:
     """Defensively parse the model's completion into {new_facts, threads}.
 
@@ -1508,9 +1549,21 @@ def _parse_distill_response(raw: str) -> dict[str, Any]:
             if not isinstance(item, str):
                 continue
             t = item.strip()
-            if not t:
+            if not t or _is_question_like_fact(t):
                 continue
             facts.append(t[:120])
+
+    superseded: list[str] = []
+    raw_superseded = obj.get("superseded_facts")
+    if isinstance(raw_superseded, list):
+        for item in raw_superseded:
+            if len(superseded) >= 5:
+                break
+            if not isinstance(item, str):
+                continue
+            t = item.strip()
+            if t:
+                superseded.append(t[:120])
 
     threads: list[dict[str, Any]] = []
     raw_threads = obj.get("threads")
@@ -1532,7 +1585,10 @@ def _parse_distill_response(raw: str) -> dict[str, Any]:
                 {"id": tid, "title": title, "detail": detail, "resolved": resolved}
             )
 
-    return {"new_facts": facts, "threads": threads}
+    out: dict[str, Any] = {"new_facts": facts, "threads": threads}
+    if superseded:
+        out["superseded_facts"] = superseded
+    return out
 
 
 def _parse_batch_explanations(text: str, n: int) -> list[dict[str, str]]:
@@ -2570,9 +2626,26 @@ def chat(payload: ChatRequest, request: Request):
 
 
 _DEFAULT_IMAGE_QUERY = (
-    "The person shared a photo without a caption. Read what is in the image "
-    "and respond helpfully in the context of recovery and 12-step literature."
+    "The person shared a photo without a caption. Read what is in the image: "
+    "if it is a page from recovery literature, identify the book, title, and page "
+    "number, share the core takeaway concisely, cross-reference 1 or 2 related "
+    "passages from the library if helpful, and close with one natural question "
+    "(e.g., whether they are reading this at a meeting, prepping a share, or "
+    "working through it personally)."
 )
+
+_DEFAULT_MEETING_IMAGE_QUERY = (
+    "The person snapped a photo of a page while sitting in a recovery meeting "
+    "(no caption). Read the page, identify the exact book/title/page, cross-reference "
+    "2 or 3 related passages in the library, and format a concise, scannable Meeting Card."
+)
+
+
+def _normalize_chat_mode(mode: str | None) -> str | None:
+    m = (mode or "").strip().lower()
+    if m in ("meeting", "chair"):
+        return m
+    return None
 
 
 def _extract_valid_images(payload: ChatRequest) -> list[str]:
@@ -2722,8 +2795,12 @@ def _classic_chat(payload: ChatRequest, request: Request):
     else:
         prompt = NO_CONTEXT_TEMPLATE.format(question=query)
 
+    chat_mode = _normalize_chat_mode(payload.mode)
     sources = _build_chat_sources(results)
     sys_msg = system_message_for_tone(payload.tone)
+    mode_note = mode_instructions_for(chat_mode)
+    if mode_note:
+        sys_msg = f"{sys_msg}\n\n{mode_note}" if sys_msg else mode_note
     if user_state_note:
         sys_msg = f"{sys_msg}\n\n{user_state_note}" if sys_msg else user_state_note
     client_note = (payload.client_context or "").strip()
@@ -2995,8 +3072,17 @@ def research(payload: ChatRequest, request: Request):
         if not LLM_SUPPORTS_IMAGES:
             raise HTTPException(status_code=400, detail="Photo attachments are not enabled on this server.")
     _record_chat_user(payload, request)
-    query = (raw_message or _DEFAULT_IMAGE_QUERY)[:2000]
-    if raw_message and not _wants_research(query) and not _PROMPT_INJECTION_RE.search(query):
+    chat_mode = _normalize_chat_mode(payload.mode)
+    default_img_query = (
+        _DEFAULT_MEETING_IMAGE_QUERY if chat_mode == "meeting" else _DEFAULT_IMAGE_QUERY
+    )
+    query = (raw_message or default_img_query)[:2000]
+    if (
+        chat_mode is None
+        and raw_message
+        and not _wants_research(query)
+        and not _PROMPT_INJECTION_RE.search(query)
+    ):
         return _classic_chat(payload, request)
 
     rc = None
@@ -3052,6 +3138,9 @@ def research(payload: ChatRequest, request: Request):
         "\n\nLength: the tone's length guidance applies to conversational replies. A question that needed real "
         "research gets a complete answer, however brief the chosen tone."
     )
+    mode_note = mode_instructions_for(chat_mode)
+    if mode_note:
+        sys_msg = f"{sys_msg}\n\n{mode_note}"
     user_state_note = format_state_note(memory_manager.get_user_state(user_id))
     if user_state_note:
         sys_msg = f"{sys_msg}\n\n{user_state_note}"
@@ -3069,6 +3158,7 @@ def research(payload: ChatRequest, request: Request):
         extra_body=engine._extra_body(), retriever=retriever_instance,
         show_thinking=bool(payload.show_thinking), use_priority=engine.backend == "vllm",
         categories=_normalize_categories(payload.categories), heavy_gate=heavy_gate,
+        answer_style=chat_mode or "app",
     )
 
     research_images = valid_images if LLM_SUPPORTS_IMAGES else None
@@ -3093,7 +3183,7 @@ def research(payload: ChatRequest, request: Request):
                     answer.append(event["token"])
                 yield f"data: {json.dumps(event)}\n\n"
             try:
-                followups = _generate_followups(query, "".join(answer).strip())
+                followups = _generate_followups(query, "".join(answer).strip(), mode=chat_mode)
                 if followups:
                     yield f"data: {json.dumps({'followups': followups})}\n\n"
             except Exception as fu_exc:

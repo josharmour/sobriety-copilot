@@ -25,6 +25,7 @@ abstract class ChatRepository {
     String? audio,
     String? audioFormat,
     String? clientContext,
+    String? mode,
   });
 
 }

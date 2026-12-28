@@ -356,6 +356,7 @@ class LocalChatRepository implements ChatRepository {
     String? audio,
     String? audioFormat,
     String? clientContext,
+    String? mode,
   }) async* {
     InferenceChat? chat;
     try {

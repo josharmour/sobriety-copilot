@@ -171,7 +171,29 @@ _REPLY_INSTRUCTIONS = """Now write your reply to the person.
 - Use their chosen tone and length; this is a conversation, not a report — no headings or tables.
 - If a passage you found speaks to it, weave in at most one short quote, copied exactly from the tool output, \
 with its page, e.g. (Big Book, p. 67). Never quote from memory.
+- Keep it conversational: when it fits naturally (outside crisis), end with one brief, specific question tied \
+to what you just shared so the conversation can keep moving.
 - Never mention tools, searches or block ids.
+- Keep the Voice and Safety rules."""
+
+_ANSWER_INSTRUCTIONS_MEETING = """Research is complete. The person is sitting in a recovery meeting right now — \
+format your reply as a concise, scannable Meeting Card:
+- **Heart of it** — 2 short sentences naming the passage/topic and its core idea.
+- **Across the literature** — 2 or 3 short bullets citing verified parallel passages you read above, with exact \
+book title and page number (quote only exact wording from tool output).
+- **Reflection sparks** — 2 or 3 one-line personal prompts (not scripted shares) to help them reflect while \
+listening or before sharing.
+- End with one short quiet line offering to dig into a specific passage or unpack after the meeting.
+- Never mention tools, searches, or block ids, and never tell them to attend a meeting (they are in one).
+- Keep the Voice and Safety rules."""
+
+_ANSWER_INSTRUCTIONS_CHAIR = """Research is complete. The person is chairing or leading a meeting — format a \
+crisp, ready-to-use prep sheet:
+- **Readings to open with** — 2 or 3 short verified passages you read above with exact book title, title/chapter, \
+and page number, plus a 1-line summary of why each fits.
+- **Opening framing** — 2 or 3 plain sentences framing the topic for the room.
+- **Discussion questions** — 3 open-ended questions to put to the group.
+- Quote only exact wording from tool output. Never mention tools, searches, or block ids.
 - Keep the Voice and Safety rules."""
 
 _ANSWER_INSTRUCTIONS_SMS = """Research is complete. Now write the answer as a text message.
@@ -240,7 +262,7 @@ class ResearchSession:
     heavy_gate: Callable[[], bool] | None = None
     answer_kind: str = "reply"
     preamble: str = ""  # text streamed in a turn that then called tools
-    answer_style: str = "app"  # "sms": plain text, no tables, ~1,000 characters
+    answer_style: str = "app"  # "sms" | "app" | "meeting" | "chair"
     words_read: int = 0
     steps: int = 0
 
@@ -355,6 +377,10 @@ class ResearchSession:
     def _instructions(self, kind: str | None) -> str:
         if self.answer_style == "sms":
             return _ANSWER_INSTRUCTIONS_SMS
+        if self.answer_style == "meeting":
+            return _ANSWER_INSTRUCTIONS_MEETING
+        if self.answer_style == "chair":
+            return _ANSWER_INSTRUCTIONS_CHAIR
         return _REPLY_INSTRUCTIONS if kind == "reply" else _ANSWER_INSTRUCTIONS
 
     # ── model calls ─────────────────────────────────────────────────────

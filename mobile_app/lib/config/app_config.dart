@@ -16,13 +16,15 @@ class ToneOption {
   const ToneOption(this.id, this.label, this.desc);
 }
 
-/// Canonical tone list (DOMAIN VALUES). Default id == 'brief'.
+/// Canonical tone list (DOMAIN VALUES). Default id == 'warm'.
 const List<ToneOption> kTones = [
-  ToneOption('warm', 'Warm', 'Reassuring, conversational'),
-  ToneOption('balanced', 'Balanced', 'Direct but kind'),
-  ToneOption('brief', 'Brief', '2–4 sentences, no fluff'),
+  ToneOption('warm', 'Warm', 'Conversational, grounded, back-and-forth'),
+  ToneOption('reflective', 'Reflective', 'Sponsor-style questions to think it through'),
+  ToneOption('balanced', 'Balanced', 'Direct, practical, and conversational'),
+  ToneOption('factual', 'Factual', 'Direct literature answers, minimal small talk'),
+  ToneOption('brief', 'Brief', '2–4 sentences, quick glance'),
 ];
-const String kDefaultTone = 'brief';
+const String kDefaultTone = 'warm';
 
 /// All literature category ids (order = display order).
 /// Synced with the directories in the server's documents/ folder:

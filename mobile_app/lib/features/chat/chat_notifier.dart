@@ -11,12 +11,22 @@ import 'package:sobriety_copilot_mobile/features/personal_memory/memory_snapshot
 import 'package:sobriety_copilot_mobile/features/personal_memory/personal_memory.dart';
 import 'package:sobriety_copilot_mobile/providers.dart';
 
-/// Immutable chat screen state.
+/// Active conversation mode:
+/// - `'chat'`: normal conversational companion
+/// - `'meeting'`: At-a-Meeting quiet, scannable Meeting Card mode
+/// - `'chair'`: Chairing / leading a meeting prep mode
 class ChatState {
   final List<ChatMessage> messages;
   final bool isSending;
   final String? error;
   final String? conversationId; // null = unsaved/new
+
+  /// Active mode (`'chat'`, `'meeting'`, or `'chair'`).
+  final String mode;
+
+  /// Optional label for the current meeting topic (e.g. "Acceptance",
+  /// "As Bill Sees It p. 221") used to tag quietly jotted meeting notes.
+  final String? meetingTopic;
 
   /// Set by [ChatNotifier.resumeThread] (FR11 Task 5). Anchors the pinned
   /// "resumed thread" note the Wave-C UI renders, and arms the one-shot
@@ -29,16 +39,23 @@ class ChatState {
     this.isSending = false,
     this.error,
     this.conversationId,
+    this.mode = 'chat',
+    this.meetingTopic,
     this.resumedThread,
   });
+
+  bool get isMeetingMode => mode == 'meeting' || mode == 'chair';
 
   ChatState copyWith({
     List<ChatMessage>? messages,
     bool? isSending,
     String? error,
     String? conversationId,
+    String? mode,
+    String? meetingTopic,
     ThreadRef? resumedThread,
     bool clearError = false,
+    bool clearMeetingTopic = false,
     bool clearResumedThread = false,
   }) {
     return ChatState(
@@ -46,6 +63,9 @@ class ChatState {
       isSending: isSending ?? this.isSending,
       error: clearError ? null : (error ?? this.error),
       conversationId: conversationId ?? this.conversationId,
+      mode: mode ?? this.mode,
+      meetingTopic:
+          clearMeetingTopic ? null : (meetingTopic ?? this.meetingTopic),
       resumedThread: clearResumedThread
           ? null
           : (resumedThread ?? this.resumedThread),
@@ -109,6 +129,7 @@ class ChatNotifier extends Notifier<ChatState> {
     List<String> images = const [],
     String? audio,
     String? audioFormat,
+    String? modeOverride,
   }) async {
     final trimmed = text.trim();
     final hasMedia = images.isNotEmpty || (audio != null && audio.isNotEmpty);
@@ -201,6 +222,7 @@ class ChatNotifier extends Notifier<ChatState> {
     }
     final clientContext = parts.isEmpty ? null : parts.join('\n');
 
+    final activeMode = modeOverride ?? state.mode;
     final stream = ref.read(chatRepositoryProvider).sendMessage(
           message: trimmed,
           history: trimmedHistory,
@@ -212,6 +234,7 @@ class ChatNotifier extends Notifier<ChatState> {
           audio: audio,
           audioFormat: audioFormat,
           clientContext: clientContext,
+          mode: activeMode == 'chat' ? null : activeMode,
         );
 
     _sub = stream.listen(
@@ -315,12 +338,26 @@ class ChatNotifier extends Notifier<ChatState> {
     _maybeDistill();
   }
 
+  /// Switches the active conversation mode (`'chat'`, `'meeting'`, `'chair'`).
+  void setMode(String mode, {String? meetingTopic}) {
+    state = state.copyWith(
+      mode: mode,
+      meetingTopic: meetingTopic,
+      clearMeetingTopic: mode == 'chat',
+    );
+  }
+
+  /// Exits Meeting / Chair mode back to normal conversational chat.
+  void exitMeetingMode() {
+    state = state.copyWith(mode: 'chat', clearMeetingTopic: true);
+  }
+
   /// Resets to an empty new conversation (does not delete the saved one).
-  void startNew() {
+  void startNew({String mode = 'chat', String? meetingTopic}) {
     _sub?.cancel();
     _sub = null;
     _resumePending = false;
-    state = const ChatState();
+    state = ChatState(mode: mode, meetingTopic: meetingTopic);
   }
 
   /// Loads a saved conversation into the live state.
@@ -469,6 +506,20 @@ class ChatNotifier extends Notifier<ChatState> {
       if (result.isEmpty) return;
 
       final mem = ref.read(personalMemoryProvider.notifier);
+      // Remove any existing facts superseded/contradicted by newer info.
+      if (result.supersededFacts.isNotEmpty) {
+        final currentFacts = ref.read(personalMemoryProvider).facts;
+        for (final outdated in result.supersededFacts) {
+          final normOut = _normalizeForMatch(outdated);
+          if (normOut.isEmpty) continue;
+          for (final existing in currentFacts) {
+            final sim = _tokenJaccard(normOut, _normalizeForMatch(existing.text));
+            if (sim >= 0.75) {
+              await mem.removeFact(existing.id);
+            }
+          }
+        }
+      }
       for (final fact in result.newFacts) {
         await mem.addFact(fact, convId);
       }

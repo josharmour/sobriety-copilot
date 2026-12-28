@@ -38,6 +38,7 @@ class FakeChatRepository implements ChatRepository {
     String? audio,
     String? audioFormat,
     String? clientContext,
+    String? mode,
   }) async* {
     sends++;
     lastMessage = message;

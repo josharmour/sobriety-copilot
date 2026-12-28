@@ -39,6 +39,7 @@ class HttpChatRepository implements ChatRepository {
     String? audio,
     String? audioFormat,
     String? clientContext,
+    String? mode,
   }) async* {
     final root = baseUrl().replaceAll(RegExp(r'/+$'), '');
     final uri = Uri.parse('$root$path');
@@ -63,6 +64,7 @@ class HttpChatRepository implements ChatRepository {
       // into the system prompt and never persists it.
       if (clientContext != null && clientContext.isNotEmpty)
         'client_context': clientContext,
+      if (mode != null && mode.isNotEmpty && mode != 'chat') 'mode': mode,
     };
 
     final request = http.Request('POST', uri)

@@ -22,6 +22,8 @@ import 'package:sobriety_copilot_mobile/data/models/chat_models.dart';
 import 'package:sobriety_copilot_mobile/data/starter_prompts.dart';
 import 'package:sobriety_copilot_mobile/features/chat/chat_notifier.dart';
 import 'package:sobriety_copilot_mobile/features/chat/conversations.dart';
+import 'package:sobriety_copilot_mobile/features/chat/meeting_companion_sheet.dart';
+import 'package:sobriety_copilot_mobile/features/chat/meeting_notes.dart';
 import 'package:sobriety_copilot_mobile/features/chat/saved_passages.dart';
 import 'package:sobriety_copilot_mobile/features/sheets/about_sheet.dart';
 import 'package:sobriety_copilot_mobile/features/sheets/alt_recovery_sheet.dart';
@@ -387,14 +389,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
   }
 
-  Future<void> _pickImage(ImageSource source) async {
+  Future<bool> _pickImage(ImageSource source) async {
     final messenger = ScaffoldMessenger.of(context);
     try {
       if (_pendingImages.length >= 4) {
         messenger.showSnackBar(
           const SnackBar(content: Text('Up to 4 photos at a time.')),
         );
-        return;
+        return false;
       }
       final picker = ImagePicker();
       final file = await picker.pickImage(
@@ -402,13 +404,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         maxWidth: 1600,
         imageQuality: 82,
       );
-      if (file == null) return;
+      if (file == null) return false;
       final bytes = await file.readAsBytes();
       final ext = file.path.split('.').last.toLowerCase();
       final mime = ext == 'png' ? 'image/png' : 'image/jpeg';
       final dataUrl = 'data:$mime;base64,${base64Encode(bytes)}';
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() => _pendingImages.add(dataUrl));
+      return true;
     } on PlatformException catch (e) {
       messenger.showSnackBar(
         SnackBar(
@@ -420,12 +423,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           ),
         ),
       );
+      return false;
     } catch (_) {
       messenger.showSnackBar(
         const SnackBar(
           content: Text('Could not attach photo — please try again.'),
         ),
       );
+      return false;
     }
   }
 
@@ -566,7 +571,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   Future<void> _maybeAutoRead(ChatState next, bool ttsEnabled) async {
-    if (!ttsEnabled || next.messages.isEmpty) return;
+    if (!ttsEnabled || next.isMeetingMode || next.messages.isEmpty) return;
     final last = next.messages.last;
     if (!last.isAssistant ||
         last.isStreaming ||
@@ -577,6 +582,279 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     if (_autoReadId == last.id) return;
     _autoReadId = last.id;
     await _toggleSpeak(last);
+  }
+
+  // ── At a Meeting & Quiet Meeting Notes ───────────────────────────────────────
+
+  Future<void> _openMeetingCompanion() async {
+    final choice = await showAppSheet<MeetingCompanionChoice>(
+      context,
+      const MeetingCompanionSheet(),
+      initialSize: 0.78,
+    );
+    if (choice == null || !mounted) return;
+    final notifier = ref.read(chatNotifierProvider.notifier);
+    switch (choice.kind) {
+      case 'jot_note':
+        await _jotMeetingNote();
+        return;
+      case 'snap_camera':
+      case 'snap_gallery':
+        await _tts.stop();
+        notifier.setMode('meeting', meetingTopic: 'Meeting reading');
+        if (widget.dayHomeEnabled) setState(() => _homeDestination = 1);
+        final ok = await _pickImage(
+          choice.kind == 'snap_camera'
+              ? ImageSource.camera
+              : ImageSource.gallery,
+        );
+        if (ok && mounted) {
+          await _send('');
+        }
+        return;
+      case 'meeting':
+      case 'chair':
+        await _tts.stop();
+        notifier.setMode(choice.kind, meetingTopic: choice.topic);
+        if (widget.dayHomeEnabled) setState(() => _homeDestination = 1);
+        if (choice.prompt != null && choice.prompt!.isNotEmpty) {
+          await _send(choice.prompt);
+        }
+        return;
+    }
+  }
+
+  Future<void> _jotMeetingNote() async {
+    final topic = ref.read(chatNotifierProvider).meetingTopic;
+    final text = await promptJotMeetingNote(context, topic: topic);
+    if (text == null || text.isEmpty || !mounted) return;
+    await ref
+        .read(meetingNotesProvider.notifier)
+        .addNote(text, topic: topic);
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.clearSnackBars();
+    messenger.showSnackBar(
+      const SnackBar(
+        content: Text('Note saved quietly for after the meeting'),
+        duration: Duration(seconds: 3),
+        persist: false,
+      ),
+    );
+  }
+
+  Future<void> _openMeetingNotes() async {
+    final topic = ref.read(chatNotifierProvider).meetingTopic;
+    await showAppSheet(
+      context,
+      MeetingNotesSheet(
+        activeTopic: topic,
+        onUnpack: _unpackMeetingNotes,
+      ),
+      initialSize: 0.75,
+    );
+  }
+
+  Future<void> _unpackMeetingNotes(List<MeetingNote> notes) async {
+    if (notes.isEmpty) return;
+    final notifier = ref.read(chatNotifierProvider.notifier);
+    notifier.startNew(mode: 'chat');
+    if (widget.dayHomeEnabled) setState(() => _homeDestination = 1);
+    final prompt = buildMeetingUnpackPrompt(notes);
+    await ref
+        .read(meetingNotesProvider.notifier)
+        .markUnpacked(notes.map((n) => n.id));
+    await _send(prompt);
+  }
+
+  Widget _buildMeetingBanner(ChatState chat, int pendingNotes) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final isChair = chat.mode == 'chair';
+    final label =
+        isChair ? 'Chairing prep' : 'At a meeting · Audio muted';
+    return Material(
+      color: cs.secondaryContainer.withValues(alpha: 0.55),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md,
+          vertical: AppSpacing.xs,
+        ),
+        child: Row(
+          children: [
+            Icon(
+              isChair ? Icons.record_voice_over_outlined : Icons.volume_off_outlined,
+              size: 16,
+              color: cs.onSecondaryContainer,
+            ),
+            const SizedBox(width: AppSpacing.xs),
+            Expanded(
+              child: Text(
+                chat.meetingTopic != null && chat.meetingTopic!.isNotEmpty
+                    ? '$label · ${chat.meetingTopic}'
+                    : label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: cs.onSecondaryContainer,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            TextButton.icon(
+              icon: const Icon(Icons.edit_note_outlined, size: 15),
+              label: Text(pendingNotes > 0 ? 'Notes ($pendingNotes)' : 'Jot note'),
+              style: TextButton.styleFrom(
+                foregroundColor: cs.onSecondaryContainer,
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+              ),
+              onPressed: pendingNotes > 0 ? _openMeetingNotes : _jotMeetingNote,
+            ),
+            IconButton(
+              icon: Icon(
+                Icons.menu_book_outlined,
+                size: 18,
+                color: cs.onSecondaryContainer,
+              ),
+              tooltip: 'Meeting topics',
+              visualDensity: VisualDensity.compact,
+              onPressed: _openMeetingCompanion,
+            ),
+            IconButton(
+              icon: Icon(
+                Icons.close,
+                size: 18,
+                color: cs.onSecondaryContainer,
+              ),
+              tooltip: 'Exit meeting mode',
+              visualDensity: VisualDensity.compact,
+              onPressed: () {
+                HapticFeedback.selectionClick();
+                ref.read(chatNotifierProvider.notifier).exitMeetingMode();
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMeetingUnpackChip(List<MeetingNote> pendingNotes, ChatState chat) {
+    if (chat.isMeetingMode || pendingNotes.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final count = pendingNotes.length;
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.xs,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ActionChip(
+            avatar: Icon(Icons.edit_note_outlined, size: 16, color: cs.primary),
+            label: Text(
+              'Unpack $count meeting ${count == 1 ? 'note' : 'notes'}',
+              style: theme.textTheme.bodySmall,
+            ),
+            onPressed: () => _unpackMeetingNotes(pendingNotes),
+          ),
+          IconButton(
+            icon: Icon(
+              Icons.list_alt_outlined,
+              size: 18,
+              color: cs.onSurfaceVariant,
+            ),
+            tooltip: 'View meeting notes',
+            visualDensity: VisualDensity.compact,
+            onPressed: _openMeetingNotes,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildToneQuickButton(AppConfig config, {bool iconOnly = false}) {
+    final theme = Theme.of(context);
+    final current = kTones.firstWhere(
+      (t) => t.id == config.tone,
+      orElse: () => kTones.first,
+    );
+    final items = <PopupMenuEntry<String>>[
+      for (final t in kTones)
+        PopupMenuItem<String>(
+          value: t.id,
+          child: Row(
+            children: [
+              Icon(
+                t.id == current.id ? Icons.check : Icons.chat_bubble_outline,
+                size: 16,
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(t.label, style: theme.textTheme.bodyMedium),
+                    Text(
+                      t.desc,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+    ];
+    if (iconOnly) {
+      return PopupMenuButton<String>(
+        icon: const Icon(Icons.tune),
+        tooltip: 'Response style: ${current.label}',
+        initialValue: current.id,
+        onSelected: (toneId) {
+          HapticFeedback.selectionClick();
+          ref.read(appConfigProvider.notifier).setTone(toneId);
+        },
+        itemBuilder: (_) => items,
+      );
+    }
+    return PopupMenuButton<String>(
+      tooltip: 'Response style',
+      initialValue: current.id,
+      onSelected: (toneId) {
+        HapticFeedback.selectionClick();
+        ref.read(appConfigProvider.notifier).setTone(toneId);
+      },
+      itemBuilder: (_) => items,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.tune,
+              size: 14,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+            const SizedBox(width: 4),
+            Text(
+              current.label,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   // ── Sheets / menu ─────────────────────────────────────────────────────────────
@@ -688,6 +966,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final chat = ref.watch(chatNotifierProvider);
     final memoryEnabled = ref.watch(memoryEnabledProvider);
     final memory = ref.watch(personalMemoryProvider);
+    final allMeetingNotes = ref.watch(meetingNotesProvider);
+    final pendingMeetingNotes =
+        allMeetingNotes.where((n) => !n.unpacked).toList();
 
     // Auto-scroll + auto-read on new content.
     ref.listen<ChatState>(chatNotifierProvider, (prev, next) {
@@ -843,6 +1124,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               footer: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  _buildMeetingUnpackChip(pendingMeetingNotes, chat),
                   if (_resumeChipCandidate(
                         memoryEnabled,
                         memory,
@@ -870,6 +1152,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 constraints: const BoxConstraints(maxWidth: 800),
                 child: LayoutBuilder(builder: (context, space) => Column(
                   children: [
+                    if (chat.isMeetingMode)
+                      _buildMeetingBanner(chat, pendingMeetingNotes.length),
                     Expanded(child: _buildMessageList(chat, config)),
                     ConstrainedBox(
                       // Keep controls reachable at large text sizes while the
@@ -877,6 +1161,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       constraints: BoxConstraints(maxHeight: space.maxHeight * .65),
                       child: SingleChildScrollView(
                         child: Column(children: [
+                          _buildMeetingUnpackChip(pendingMeetingNotes, chat),
                           _buildMemoryHint(
                             memoryEnabled: memoryEnabled,
                             memory: memory,
@@ -1191,6 +1476,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                             : 'Voice input',
                         onPressed: _toggleMic,
                       ),
+              IconButton(
+                icon: const Icon(Icons.menu_book_outlined),
+                tooltip: 'At a meeting',
+                onPressed: _openMeetingCompanion,
+              ),
+              _buildToneQuickButton(
+                ref.read(appConfigProvider),
+                iconOnly: true,
+              ),
               const Spacer(),
               IconButton.filled(
                 icon: const Icon(Icons.arrow_upward_rounded),
@@ -1310,9 +1604,29 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               ],
             ),
             const SizedBox(height: AppSpacing.xs),
-            Wrap(
-              alignment: WrapAlignment.center,
-              children: [
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                TextButton.icon(
+                  icon: const Icon(Icons.menu_book_outlined, size: 14),
+                  label: const Text('At a meeting'),
+                  style: TextButton.styleFrom(
+                    foregroundColor:
+                        chat.isMeetingMode
+                            ? theme.colorScheme.primary
+                            : theme.colorScheme.onSurfaceVariant,
+                    minimumSize: Size.zero,
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 4,
+                      horizontal: 8,
+                    ),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    textStyle: theme.textTheme.bodySmall,
+                  ),
+                  onPressed: _openMeetingCompanion,
+                ),
                 TextButton.icon(
                   icon: const Icon(AppIcons.meetings, size: 14),
                   label: const Text('Find a meeting'),
@@ -1467,7 +1781,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     }
                   },
                 ),
-              ],
+                _buildToneQuickButton(config),
+                ],
+              ),
             ),
           ],
         ),
