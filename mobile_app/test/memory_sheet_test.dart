@@ -223,6 +223,75 @@ void main() {
       expect(find.text('Old fact wording'), findsNothing);
     });
 
+    testWidgets('fact delete button removes immediately and Undo restores it',
+        (tester) async {
+      final h = await _harness();
+      await h.container
+          .read(personalMemoryProvider.notifier)
+          .addFact('Stale remembered fact', 'conv-1');
+      await _pumpSheet(tester, h);
+
+      final scrollable = find.byType(Scrollable).first;
+      await tester.dragUntilVisible(
+        find.byIcon(Icons.delete_outline),
+        scrollable,
+        const Offset(0, -120),
+      );
+      await tester.tap(find.byIcon(Icons.delete_outline));
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(find.text('Stale remembered fact'), findsNothing);
+      expect(find.text('Removed memory'), findsOneWidget);
+      expect(find.text('Undo'), findsOneWidget);
+
+      await tester.tap(find.text('Undo'));
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(find.text('Stale remembered fact'), findsOneWidget);
+      expect(find.text('Removed memory'), findsNothing);
+    });
+
+    testWidgets('tapping a fact row opens Edit memory and Delete removes it',
+        (tester) async {
+      final h = await _harness();
+      await h.container
+          .read(personalMemoryProvider.notifier)
+          .addFact('Actively seeking a first sponsor', 'conv-2');
+      await _pumpSheet(tester, h);
+
+      final scrollable = find.byType(Scrollable).first;
+      final factFinder = find.text('Actively seeking a first sponsor');
+      await tester.dragUntilVisible(factFinder, scrollable, const Offset(0, -120));
+      await tester.tap(factFinder);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('Edit memory'), findsOneWidget);
+
+      await tester.tap(find.text('Delete'));
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(find.text('Actively seeking a first sponsor'), findsNothing);
+      expect(h.container.read(personalMemoryProvider).facts, isEmpty);
+    });
+
+    testWidgets('profile edit dialog offers Clear to remove an existing value',
+        (tester) async {
+      final h = await _harness();
+      await h.container
+          .read(personalMemoryProvider.notifier)
+          .updateProfile(sponsor: 'Pat');
+      await _pumpSheet(tester, h);
+
+      await tester.tap(find.text('Pat'));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('Clear'), findsOneWidget);
+
+      await tester.tap(find.text('Clear'));
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(find.text('Pat'), findsNothing);
+      expect(find.text('Sponsor (not set)'), findsOneWidget);
+    });
+
     testWidgets('trigger chip add works via the Add trigger chip',
         (tester) async {
       final h = await _harness();

@@ -9,6 +9,8 @@
 //
 // Privacy posture (matches FR11): memory is stored only on this device and
 // travels ONLY inside the prompt (client_context / "About this person").
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -147,20 +149,67 @@ Future<String?> promptRememberFact(
   );
 }
 
+class _PromptResult {
+  final String? value;
+  final bool removed;
+
+  const _PromptResult.saved(String this.value) : removed = false;
+  const _PromptResult.removed()
+    : value = null,
+      removed = true;
+}
+
+class _UndoEntry {
+  final String label;
+  final Future<void> Function() onUndo;
+
+  const _UndoEntry({required this.label, required this.onUndo});
+}
+
 /// FR11 — the personal-memory management bottom sheet.
-class MemorySheet extends ConsumerWidget {
+class MemorySheet extends ConsumerStatefulWidget {
   const MemorySheet({super.key});
 
+  @override
+  ConsumerState<MemorySheet> createState() => _MemorySheetState();
+}
+
+class _MemorySheetState extends ConsumerState<MemorySheet> {
+  _UndoEntry? _undo;
+  Timer? _undoTimer;
+
+  @override
+  void dispose() {
+    _undoTimer?.cancel();
+    super.dispose();
+  }
+
+  void _showUndo(String label, Future<void> Function() onUndo) {
+    _undoTimer?.cancel();
+    if (!mounted) return;
+    setState(() => _undo = _UndoEntry(label: label, onUndo: onUndo));
+    _undoTimer = Timer(const Duration(seconds: 6), () {
+      if (mounted) setState(() => _undo = null);
+    });
+  }
+
+  void _dismissUndo() {
+    _undoTimer?.cancel();
+    if (mounted) setState(() => _undo = null);
+  }
+
   // ── Shared dialog helper for a single-field edit ──────────────────────────
-  static Future<String?> _prompt(
+  static Future<_PromptResult?> _prompt(
     BuildContext context, {
     required String title,
     required String label,
     String initial = '',
+    bool multiline = false,
+    String? removeLabel,
   }) async {
     final controller = TextEditingController(text: initial);
     try {
-      return await showDialog<String>(
+      return await showDialog<_PromptResult>(
         context: context,
         builder:
             (dialogContext) => AlertDialog(
@@ -168,10 +217,28 @@ class MemorySheet extends ConsumerWidget {
               content: TextField(
                 controller: controller,
                 autofocus: true,
+                minLines: 1,
+                maxLines: multiline ? 4 : 1,
                 decoration: InputDecoration(labelText: label),
-                onSubmitted: (v) => Navigator.of(dialogContext).pop(v.trim()),
+                onSubmitted:
+                    multiline
+                        ? null
+                        : (v) => Navigator.of(
+                          dialogContext,
+                        ).pop(_PromptResult.saved(v.trim())),
               ),
               actions: [
+                if (removeLabel != null)
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      foregroundColor: Theme.of(dialogContext).colorScheme.error,
+                    ),
+                    onPressed:
+                        () => Navigator.of(
+                          dialogContext,
+                        ).pop(const _PromptResult.removed()),
+                    child: Text(removeLabel),
+                  ),
                 TextButton(
                   onPressed: () => Navigator.of(dialogContext).pop(null),
                   child: const Text('Cancel'),
@@ -180,7 +247,7 @@ class MemorySheet extends ConsumerWidget {
                   onPressed:
                       () => Navigator.of(
                         dialogContext,
-                      ).pop(controller.text.trim()),
+                      ).pop(_PromptResult.saved(controller.text.trim())),
                   child: const Text('Save'),
                 ),
               ],
@@ -189,6 +256,25 @@ class MemorySheet extends ConsumerWidget {
     } finally {
       controller.dispose();
     }
+  }
+
+  Future<void> _deleteFact(MemoryFact f) async {
+    HapticFeedback.selectionClick();
+    final facts = ref.read(personalMemoryProvider).facts;
+    final index = facts.indexWhere((x) => x.id == f.id);
+    final notifier = ref.read(personalMemoryProvider.notifier);
+    await notifier.removeFact(f.id);
+    _showUndo(
+      'Removed memory',
+      () => notifier.restoreFact(f, index: index < 0 ? null : index),
+    );
+  }
+
+  Future<void> _deleteThread(MemoryThread t) async {
+    HapticFeedback.selectionClick();
+    final notifier = ref.read(personalMemoryProvider.notifier);
+    await notifier.removeThread(t.id);
+    _showUndo('Removed topic', () => notifier.restoreThread(t));
   }
 
   Future<void> _confirm(
@@ -246,7 +332,7 @@ class MemorySheet extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final memory = ref.watch(personalMemoryProvider);
     final memoryEnabled = ref.watch(memoryEnabledProvider);
     final memoryNotifier = ref.read(personalMemoryProvider.notifier);
@@ -260,7 +346,20 @@ class MemorySheet extends ConsumerWidget {
         memory.threads.where((t) => t.resolved).toList()
           ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
 
+    final undo = _undo;
     return AppSheet(
+      footer:
+          undo == null
+              ? null
+              : _UndoBar(
+                label: undo.label,
+                onUndo: () async {
+                  HapticFeedback.selectionClick();
+                  _dismissUndo();
+                  await undo.onUndo();
+                },
+                onDismiss: _dismissUndo,
+              ),
       header: SheetHeader(
         icon: AppIcons.memory,
         title: 'What Copilot knows about me',
@@ -304,15 +403,18 @@ class MemorySheet extends ConsumerWidget {
           value: memory.profile.sponsor,
           onEdit: () async {
             HapticFeedback.selectionClick();
-            final v = await _prompt(
+            final current = memory.profile.sponsor ?? '';
+            final res = await _prompt(
               context,
               title: 'Sponsor',
               label: 'Who is it?',
-              initial: memory.profile.sponsor ?? '',
+              initial: current,
+              removeLabel: current.trim().isNotEmpty ? 'Clear' : null,
             );
-            if (v != null) {
-              await memoryNotifier.updateProfile(sponsor: v);
-            }
+            if (res == null) return;
+            await memoryNotifier.updateProfile(
+              sponsor: res.removed ? '' : res.value,
+            );
           },
         ),
         _ProfileRowTile(
@@ -321,15 +423,18 @@ class MemorySheet extends ConsumerWidget {
           value: memory.profile.homeGroup,
           onEdit: () async {
             HapticFeedback.selectionClick();
-            final v = await _prompt(
+            final current = memory.profile.homeGroup ?? '';
+            final res = await _prompt(
               context,
               title: 'Home group',
               label: 'Which group is home?',
-              initial: memory.profile.homeGroup ?? '',
+              initial: current,
+              removeLabel: current.trim().isNotEmpty ? 'Clear' : null,
             );
-            if (v != null) {
-              await memoryNotifier.updateProfile(homeGroup: v);
-            }
+            if (res == null) return;
+            await memoryNotifier.updateProfile(
+              homeGroup: res.removed ? '' : res.value,
+            );
           },
         ),
         _ProfileRowTile(
@@ -338,15 +443,18 @@ class MemorySheet extends ConsumerWidget {
           value: memory.profile.goal,
           onEdit: () async {
             HapticFeedback.selectionClick();
-            final v = await _prompt(
+            final current = memory.profile.goal ?? '';
+            final res = await _prompt(
               context,
               title: 'Goal',
               label: 'What are you working toward?',
-              initial: memory.profile.goal ?? '',
+              initial: current,
+              removeLabel: current.trim().isNotEmpty ? 'Clear' : null,
             );
-            if (v != null) {
-              await memoryNotifier.updateProfile(goal: v);
-            }
+            if (res == null) return;
+            await memoryNotifier.updateProfile(
+              goal: res.removed ? '' : res.value,
+            );
           },
         ),
         Padding(
@@ -355,11 +463,12 @@ class MemorySheet extends ConsumerWidget {
             triggers: memory.profile.triggers,
             onAdd: () async {
               HapticFeedback.selectionClick();
-              final v = await _prompt(
+              final res = await _prompt(
                 context,
                 title: 'Add a trigger',
                 label: 'What situations are risky for you?',
               );
+              final v = res?.value;
               if (v != null && v.isNotEmpty) {
                 await memoryNotifier.updateProfile(
                   triggers: [...memory.profile.triggers, v],
@@ -390,13 +499,21 @@ class MemorySheet extends ConsumerWidget {
               fact: f,
               onEdit: () async {
                 HapticFeedback.selectionClick();
-                final v = await _prompt(
+                final res = await _prompt(
                   context,
                   title: 'Edit memory',
                   label: 'How should this read?',
                   initial: f.text,
+                  multiline: true,
+                  removeLabel: 'Delete',
                 );
-                if (v == null || v.isEmpty) return;
+                if (res == null) return;
+                if (res.removed || (res.value ?? '').isEmpty) {
+                  await _deleteFact(f);
+                  return;
+                }
+                final v = res.value!;
+                if (v == f.text) return;
                 // Edit = replace (remove + re-add keeps the
                 // dedupe constraint intact).
                 await memoryNotifier.removeFact(f.id);
@@ -405,15 +522,7 @@ class MemorySheet extends ConsumerWidget {
                   f.sourceConversationId,
                 );
               },
-              onDelete: () async {
-                HapticFeedback.selectionClick();
-                await _confirm(
-                  context,
-                  title: 'Forget this?',
-                  body: f.text,
-                  onConfirm: () => memoryNotifier.removeFact(f.id),
-                );
-              },
+              onDelete: () => _deleteFact(f),
             ),
           ),
 
@@ -430,6 +539,7 @@ class MemorySheet extends ConsumerWidget {
                 HapticFeedback.selectionClick();
                 await memoryNotifier.resolveThread(t.id);
               },
+              onDelete: () => _deleteThread(t),
             ),
           ),
         if (resolvedThreads.isNotEmpty)
@@ -458,11 +568,22 @@ class MemorySheet extends ConsumerWidget {
                       t.lastDetail.isEmpty
                           ? null
                           : Text(t.lastDetail),
-                  trailing: Text(
-                    agoFor(t.updatedAt),
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: cs.onSurfaceVariant,
-                    ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        agoFor(t.updatedAt),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.delete_outline, size: 18),
+                        tooltip: 'Delete',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => _deleteThread(t),
+                      ),
+                    ],
                   ),
                 ),
             ],
@@ -575,9 +696,8 @@ class _TriggerChips extends StatelessWidget {
   }
 }
 
-/// A single fact row: text + created-ago caption, edit icon, delete via
-/// long-press -> confirm dialog. Deliberately NOT Dismissible: an accidental
-/// side-swipe must never destroy a memory.
+/// A single fact row: text + created-ago caption, tap or pencil to edit,
+/// trash icon (or long-press) for 1-tap delete with inline Undo.
 class _FactRow extends StatelessWidget {
   final MemoryFact fact;
   final Future<void> Function() onEdit;
@@ -592,32 +712,110 @@ class _FactRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final cs = theme.colorScheme;
     return ListTile(
       contentPadding: EdgeInsets.zero,
       dense: true,
       title: Text(fact.text),
       subtitle: Text(agoFor(fact.createdAt), style: theme.textTheme.bodySmall),
-      trailing: IconButton(
-        icon: const Icon(Icons.edit_outlined, size: 20),
-        tooltip: 'Edit',
-        onPressed: onEdit,
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            icon: const Icon(Icons.edit_outlined, size: 20),
+            tooltip: 'Edit',
+            visualDensity: VisualDensity.compact,
+            onPressed: onEdit,
+          ),
+          IconButton(
+            icon: Icon(Icons.delete_outline, size: 20, color: cs.onSurfaceVariant),
+            tooltip: 'Delete',
+            visualDensity: VisualDensity.compact,
+            onPressed: onDelete,
+          ),
+        ],
       ),
+      onTap: onEdit,
       onLongPress: onDelete,
     );
   }
 }
 
+/// Pinned in-sheet undo bar shown right after a 1-tap delete, so it is always
+/// visible above the modal sheet (unlike a SnackBar behind the sheet).
+class _UndoBar extends StatelessWidget {
+  final String label;
+  final Future<void> Function() onUndo;
+  final VoidCallback onDismiss;
+
+  const _UndoBar({
+    required this.label,
+    required this.onUndo,
+    required this.onDismiss,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(
+        AppSpacing.md,
+        AppSpacing.xs,
+        AppSpacing.md,
+        AppSpacing.sm,
+      ),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.xs,
+      ),
+      decoration: BoxDecoration(
+        color: cs.inverseSurface,
+        borderRadius: BorderRadius.circular(AppSpacing.radius),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: cs.onInverseSurface,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: onUndo,
+            style: TextButton.styleFrom(
+              foregroundColor: cs.inversePrimary,
+              visualDensity: VisualDensity.compact,
+            ),
+            child: const Text('Undo'),
+          ),
+          IconButton(
+            icon: Icon(Icons.close, size: 18, color: cs.onInverseSurface),
+            tooltip: 'Dismiss',
+            visualDensity: VisualDensity.compact,
+            onPressed: onDismiss,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// An open thread card: bold title, muted last detail, relative age;
-/// tap -> resume; 'Mark handled' action per card.
+/// tap -> resume; 'Mark handled' and delete actions per card.
 class _ThreadCard extends StatelessWidget {
   final MemoryThread thread;
   final VoidCallback onResume;
   final Future<void> Function() onMarkHandled;
+  final Future<void> Function() onDelete;
 
   const _ThreadCard({
     required this.thread,
     required this.onResume,
     required this.onMarkHandled,
+    required this.onDelete,
   });
 
   @override
@@ -667,17 +865,29 @@ class _ThreadCard extends StatelessWidget {
                   ),
                 ),
               ],
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton(
-                  onPressed: onMarkHandled,
-                  child: Text(
-                    'Mark handled',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: cs.onSurfaceVariant,
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: onMarkHandled,
+                    child: Text(
+                      'Mark handled',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: cs.onSurfaceVariant,
+                      ),
                     ),
                   ),
-                ),
+                  IconButton(
+                    icon: Icon(
+                      Icons.delete_outline,
+                      size: 18,
+                      color: cs.onSurfaceVariant,
+                    ),
+                    tooltip: 'Delete',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: onDelete,
+                  ),
+                ],
               ),
             ],
           ),

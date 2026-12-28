@@ -328,10 +328,31 @@ class PersonalMemory {
     return _withFacts(facts.where((f) => f.id != id).toList());
   }
 
+  /// Restores a previously removed [MemoryFact] (e.g. via Undo), preserving
+  /// its id, timestamp, and original position when possible.
+  PersonalMemory withFactRestored(MemoryFact fact, {int? index}) {
+    if (facts.any((f) => f.id == fact.id)) return this;
+    final next = List<MemoryFact>.of(facts);
+    final insertAt =
+        (index == null || index < 0 || index > next.length)
+            ? next.length
+            : index;
+    next.insert(insertAt, fact);
+    return _withFacts(next);
+  }
+
   /// Removes the thread with [id]. Unknown id: unchanged instance.
   PersonalMemory withThreadRemoved(String id) {
     if (!threads.any((t) => t.id == id)) return this;
     return _withThreads(threads.where((t) => t.id != id).toList());
+  }
+
+  /// Restores a previously removed [MemoryThread] (e.g. via Undo), preserving
+  /// its id, timestamp, and resolved state.
+  PersonalMemory withThreadRestored(MemoryThread thread) {
+    if (threads.any((t) => t.id == thread.id)) return this;
+    final next = List<MemoryThread>.of(threads)..add(thread);
+    return _withThreads(next);
   }
 
   /// Forget everything: profile, facts, and threads all reset to defaults.
@@ -431,7 +452,13 @@ class PersonalMemoryNotifier extends Notifier<PersonalMemory> {
 
   Future<void> removeFact(String id) => _mutate(state.withFactRemoved(id));
 
+  Future<void> restoreFact(MemoryFact fact, {int? index}) =>
+      _mutate(state.withFactRestored(fact, index: index));
+
   Future<void> removeThread(String id) => _mutate(state.withThreadRemoved(id));
+
+  Future<void> restoreThread(MemoryThread thread) =>
+      _mutate(state.withThreadRestored(thread));
 
   /// Wipes profile, facts, and threads, and persists the empty record.
   Future<void> forgetAll() => _mutate(state.withAllCleared());
